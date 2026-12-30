@@ -4,6 +4,7 @@ menuitem-label = Paste and Import Reference…
 menuitem-import-dialog-label = Paste and Import Reference…
 menuitem-semantic-scholar-author-label = Import Semantic Scholar Author Papers…
 menuitem-settings-label = Smart Clipboard Import Settings
+reader-menuitem-import-selection = Smart Import Selected Text
 toolbarbutton-label = Import
 toolbarbutton-tooltip = Paste DOI, URL, BibTeX, or citation text and import it
 prefs-title = Smart Import
@@ -301,6 +302,7 @@ s2-author-paper-year-unknown = unknown year
 
 import-dialog-step-metadata-source-timeout = Metadata source timed out: { $source }. { $message }. Continuing with the next source.
 import-dialog-step-metadata-source-error = Metadata source failed: { $source }. { $message }. Continuing with the next source.
+import-dialog-step-metadata-source-rate-limited = Metadata source rate-limited: { $source }. { $message } Using the other sources instead.
 import-dialog-step-doi-timeout = doi.org timed out: { $message }. Continuing with Crossref / Semantic Scholar / OpenAlex.
 
 import-dialog-parse-scheduled = Parse task started. Preparing item 1. The log will show which database is being queried and any timeout reason.
@@ -319,3 +321,4 @@ api-key-test-openalex-http = OpenAlex: unexpected HTTP { $status }.
 api-key-test-openalex-network = OpenAlex: network error ({ $message }).
 import-dialog-step-metadata-llm-verify = Verifying resolved metadata against the input with the LLM…
 import-dialog-step-metadata-llm-verify-mismatch = LLM verification found a mismatch; re-parsing from the original text with the LLM.
+import-dialog-step-metadata-doi-recovered = Recovered missing DOI from Crossref: { $doi }

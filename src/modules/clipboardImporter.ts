@@ -547,6 +547,18 @@ export async function importFromClipboard(): Promise<void> {
   openImportDialog();
 }
 
+/**
+ * Opens the import dialog prefilled with explicit text (e.g. a selection made
+ * in the PDF reader) instead of reading the system clipboard.
+ */
+export async function importFromText(text: string): Promise<void> {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) {
+    return;
+  }
+  openImportDialog(trimmed);
+}
+
 export interface PreviewImportInput {
   parsed: ParsedCitation;
   entry?: string;
@@ -832,19 +844,28 @@ export function openClipboardTaskCenter(): void {
   });
 }
 
-function openImportDialog(): void {
-  if (isWindowAlive(addon.data.dialog?.window)) {
-    addon.data.dialog?.window.focus();
+function openImportDialog(prefillText?: string): void {
+  const existingDialog = addon.data.dialog;
+  if (existingDialog && isWindowAlive(existingDialog.window)) {
+    if (prefillText !== undefined) {
+      const textArea = getTextArea(existingDialog);
+      if (textArea) {
+        textArea.value = prefillText;
+      }
+    }
+    existingDialog.window.focus();
     return;
   }
 
+  const hasPrefill = prefillText !== undefined;
   const persistedState = activeBatchState ?? loadPersistentBatchState();
-  const restorableState = canRestoreBatchState(persistedState)
-    ? persistedState
-    : null;
-  const initialText = restorableState
-    ? getInitialTextFromBatchState(restorableState)
-    : readClipboardTextSafely();
+  const restorableState =
+    !hasPrefill && canRestoreBatchState(persistedState) ? persistedState : null;
+  const initialText = hasPrefill
+    ? prefillText
+    : restorableState
+      ? getInitialTextFromBatchState(restorableState)
+      : readClipboardTextSafely();
   const dialog = new DialogHelper(1, 1);
   if (restorableState) {
     batchImportStates.set(dialog, restorableState);
@@ -3672,6 +3693,21 @@ function reportProgressStage(
         "fail",
       );
       break;
+    case "metadata-source-rate-limited":
+      updateDialogStatus(
+        dialog,
+        formatMessage(
+          getString("import-dialog-step-metadata-source-rate-limited", {
+            args: {
+              source: value("source"),
+              message: value("message"),
+            },
+          }),
+        ),
+        undefined,
+        "info",
+      );
+      break;
     case "metadata-llm-fallback":
       updateDialogStatus(
         dialog,
@@ -3693,6 +3729,18 @@ function reportProgressStage(
           getString("import-dialog-step-metadata-llm-verify-mismatch"),
         ),
         progress(60),
+      );
+      break;
+    case "metadata-doi-recovered":
+      updateDialogStatus(
+        dialog,
+        formatMessage(
+          getString("import-dialog-step-metadata-doi-recovered", {
+            args: { doi: value("doi") },
+          }),
+        ),
+        progress(62),
+        "success",
       );
       break;
     case "item-create":

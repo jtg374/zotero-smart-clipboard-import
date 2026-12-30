@@ -4,6 +4,7 @@ menuitem-label = 粘贴并导入文献…
 menuitem-import-dialog-label = 粘贴并导入文献…
 menuitem-semantic-scholar-author-label = Semantic Scholar 作者论文导入…
 menuitem-settings-label = Smart Clipboard Import 设置
+reader-menuitem-import-selection = 智能导入选中文本
 toolbarbutton-label = 导入
 toolbarbutton-tooltip = 粘贴 DOI、URL、BibTeX 或引文并导入
 prefs-title = 智能导入
@@ -301,6 +302,7 @@ s2-author-paper-year-unknown = 年份未知
 
 import-dialog-step-metadata-source-timeout = 查询元数据源超时：{ $source }。{ $message }。将继续尝试下一个来源。
 import-dialog-step-metadata-source-error = 查询元数据源失败：{ $source }。{ $message }。将继续尝试下一个来源。
+import-dialog-step-metadata-source-rate-limited = 元数据源被限流：{ $source }。{ $message } 改用其他来源。
 import-dialog-step-doi-timeout = doi.org 查询超时：{ $message }。将继续尝试 Crossref / Semantic Scholar / OpenAlex。
 
 import-dialog-parse-scheduled = 解析任务已启动，正在准备第 1 条。日志会显示正在查询的数据库和超时原因。
@@ -319,3 +321,4 @@ api-key-test-openalex-http = OpenAlex：异常响应（HTTP { $status }）。
 api-key-test-openalex-network = OpenAlex：网络错误（{ $message }）。
 import-dialog-step-metadata-llm-verify = 正在使用大模型比对识别结果与输入原文…
 import-dialog-step-metadata-llm-verify-mismatch = 大模型比对发现不一致；正在基于原文重新解析。
+import-dialog-step-metadata-doi-recovered = 已从 Crossref 补回缺失的 DOI：{ $doi }

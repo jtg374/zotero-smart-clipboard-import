@@ -4,6 +4,7 @@ import { createZToolkit } from "./utils/ztoolkit";
 import {
   getImportTaskStatusSummary,
   importFromClipboard,
+  importFromText,
   openClipboardTaskCenter,
 } from "./modules/clipboardImporter";
 import { openSemanticScholarAuthorDialog } from "./modules/semanticScholarImporter";
@@ -40,6 +41,8 @@ const FALLBACK_BEFORE_BUTTON_IDS = [
 ];
 let registeredPrefPaneID = PREF_PANE_ID;
 const toolbarStatusIntervals = new WeakMap<Window, number>();
+let readerContextMenuHandler: _ZoteroTypes.Reader.EventHandler<"createViewContextMenu"> | null =
+  null;
 
 async function onStartup() {
   await Promise.all([
@@ -53,6 +56,8 @@ async function onStartup() {
   await registerPrefs();
 
   registerNotifier();
+
+  registerReaderMenuItems();
 
   await Promise.all(
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
@@ -86,6 +91,7 @@ async function onMainWindowUnload(win: Window): Promise<void> {
 }
 
 function onShutdown(): void {
+  unregisterReaderMenuItems();
   ztoolkit.unregisterAll();
   addon.data.previewDialog?.window?.close();
   addon.data.dialog?.window?.close();
@@ -177,6 +183,111 @@ function registerRightClickMenuItem() {
     label: getString("menuitem-label"),
     commandListener: () => addon.hooks.onShortcuts("import"),
   });
+}
+
+/**
+ * Adds a "Smart Import selected text" entry to the PDF/EPUB reader's
+ * right-click (view context) menu, shown only when text is selected. The
+ * listener is global to Zotero.Reader, so it is registered once at startup.
+ */
+function registerReaderMenuItems() {
+  if (readerContextMenuHandler) {
+    return;
+  }
+  readerContextMenuHandler = (event) => {
+    // IMPORTANT: Zotero dispatches reader event handlers WITHOUT a try/catch
+    // (Reader._dispatchEvent). If this handler throws, the exception aborts
+    // construction of the reader's right-click menu and the whole menu can
+    // disappear. Everything here must therefore be failure-proof: on any error
+    // we bail out silently so Zotero's own menu items still render.
+    try {
+      if (!addon?.data?.alive) {
+        return;
+      }
+      const reader = event?.reader;
+      const append = event?.append;
+      if (!reader || typeof append !== "function") {
+        return;
+      }
+      const text = getReaderSelectionText(reader);
+      if (!text) {
+        return;
+      }
+      let label: string;
+      try {
+        label = getString("reader-menuitem-import-selection");
+      } catch {
+        label = "Smart Import Selected Text";
+      }
+      append({
+        label,
+        onCommand: () => {
+          importFromText(text).catch((error) => {
+            try {
+              Zotero.logError(
+                error instanceof Error ? error : new Error(String(error)),
+              );
+            } catch {
+              // ignore
+            }
+          });
+        },
+      });
+    } catch (error) {
+      try {
+        Zotero.logError(
+          error instanceof Error ? error : new Error(String(error)),
+        );
+      } catch {
+        // ignore
+      }
+    }
+  };
+  try {
+    if (typeof Zotero.Reader?.registerEventListener !== "function") {
+      return;
+    }
+    Zotero.Reader.registerEventListener(
+      "createViewContextMenu",
+      readerContextMenuHandler,
+      addon.data.config.addonID,
+    );
+  } catch (error) {
+    readerContextMenuHandler = null;
+    Zotero.logError(error instanceof Error ? error : new Error(String(error)));
+  }
+}
+
+function unregisterReaderMenuItems() {
+  if (!readerContextMenuHandler) {
+    return;
+  }
+  try {
+    Zotero.Reader.unregisterEventListener(
+      "createViewContextMenu",
+      readerContextMenuHandler,
+    );
+  } catch (error) {
+    Zotero.logError(error instanceof Error ? error : new Error(String(error)));
+  }
+  readerContextMenuHandler = null;
+}
+
+function getReaderSelectionText(reader: _ZoteroTypes.ReaderInstance): string {
+  let text = "";
+  try {
+    text = ztoolkit.Reader.getSelectedText(reader) || "";
+  } catch {
+    text = "";
+  }
+  if (!text.trim()) {
+    try {
+      text = reader._iframeWindow?.getSelection()?.toString() || "";
+    } catch {
+      text = "";
+    }
+  }
+  return text.trim();
 }
 
 function registerToolsMenuItems() {

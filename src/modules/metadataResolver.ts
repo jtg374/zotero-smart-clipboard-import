@@ -19,6 +19,7 @@ import {
   isSignalAborted,
 } from "../utils/abort";
 import { applyApiKeyHeaders, applyOpenAlexApiKey } from "../utils/apiKeys";
+import { fetchS2, isS2RateLimitError } from "../utils/s2Request";
 
 export type MetadataSource =
   | "doi"
@@ -262,6 +263,30 @@ export async function resolveMetadataFromText(
     }
   }
 
+  // Guarantee a DOI wherever possible. The LLM mismatch re-parse above can
+  // drop a DOI that a metadata source already provided, and some citations
+  // (e.g. "Nat. Commun. 15, 10392 (2024)") carry no DOI in the text at all.
+  // Never lose a DOI we extracted from the input, and recover one by title as
+  // a last resort so the imported item is resolvable.
+  if (!parsed.doi && identifiers.doi) {
+    parsed.doi = identifiers.doi;
+  }
+  if (parsed.title && !parsed.doi && !isSignalAborted(signal)) {
+    try {
+      const recovered = await recoverDoiFromCrossref(parsed.title, signal);
+      if (recovered?.doi) {
+        parsed = mergeParsedCitations([parsed, recovered]);
+        identifiers.doi = recovered.doi;
+        onProgress?.("metadata-doi-recovered", { doi: recovered.doi });
+      }
+    } catch (error: any) {
+      if (isAbortError(error)) {
+        throw error;
+      }
+      // DOI recovery is best-effort and must never break the import.
+    }
+  }
+
   const sources = unique(candidates.map((candidate) => candidate.source));
   return {
     parsed,
@@ -289,6 +314,13 @@ async function addCandidate(
   } catch (error: any) {
     if (isAbortError(error)) {
       throw error;
+    }
+    if (isS2RateLimitError(error)) {
+      onProgress?.("metadata-source-rate-limited", {
+        source: getSourceLabel(source),
+        message: error.message,
+      });
+      return;
     }
     const message = error.message || String(error);
     onProgress?.(
@@ -325,6 +357,21 @@ async function fetchJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
     METADATA_FETCH_TIMEOUT_MS,
     getURLHost(requestURL),
   );
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}: ${text.slice(0, 500)}`);
+  }
+  return JSON.parse(text) as T;
+}
+
+/**
+ * Semantic Scholar requests go through the shared throttle/backoff (see
+ * utils/s2Request). retries: 0 means that while S2 is rate-limited we skip it
+ * and let Crossref / OpenAlex / the LLM cover the item instead of burning
+ * requests against the penalty window.
+ */
+async function fetchS2JSON<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetchS2(url, {}, { signal, retries: 0 });
   const text = await response.text();
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}: ${text.slice(0, 500)}`);
@@ -422,6 +469,29 @@ async function searchCrossref(
   return item ? crossrefWorkToParsed(item) : null;
 }
 
+/**
+ * Last-resort DOI recovery: look the work up by title on Crossref and return
+ * the record only when its title plausibly matches, so we never attach a DOI
+ * belonging to a different work. Also used to fill any still-empty fields.
+ */
+async function recoverDoiFromCrossref(
+  title: string,
+  signal?: AbortSignal,
+): Promise<ParsedCitation | null> {
+  const trimmed = title.trim();
+  if (trimmed.length < 20) return null;
+  const url = `${CROSSREF_BASE_URL}?query.title=${encodeURIComponent(
+    trimmed.slice(0, 400),
+  )}&rows=1`;
+  const data = await fetchJSON<any>(url, signal);
+  const item = data?.message?.items?.[0];
+  if (!item) return null;
+  const hitTitle = firstString(item.title);
+  if (!isSameWorkTitle(hitTitle, trimmed)) return null;
+  const parsed = crossrefWorkToParsed(item);
+  return parsed.doi ? parsed : null;
+}
+
 function crossrefWorkToParsed(work: any): ParsedCitation {
   const dateParts =
     work.published?.["date-parts"]?.[0] ||
@@ -466,7 +536,7 @@ async function fetchSemanticScholarById(
   signal?: AbortSignal,
 ): Promise<ParsedCitation | null> {
   const paperId = `${idType}:${encodeURIComponent(id)}`;
-  const data = await fetchJSON<any>(
+  const data = await fetchS2JSON<any>(
     `${S2_BASE_URL}/paper/${paperId}?fields=${encodeURIComponent(
       S2_PAPER_FIELDS,
     )}`,
@@ -482,26 +552,13 @@ async function searchSemanticScholar(
   signal?: AbortSignal,
 ): Promise<ParsedCitation | null> {
   if (query.trim().length < 20) return null;
-  const request = () =>
-    fetchJSON<any>(
-      `${S2_BASE_URL}/paper/search?query=${encodeURIComponent(
-        query.trim().slice(0, 400),
-      )}&limit=1&fields=${encodeURIComponent(S2_PAPER_FIELDS)}`,
-      signal,
-    );
-  let data: any;
-  try {
-    data = await request();
-  } catch (error: any) {
-    // The /paper/search endpoint is frequently congested; a single short
-    // backoff and retry recovers transient HTTP 429s (the backoff behavior
-    // Semantic Scholar asks keyed integrations to implement).
-    if (isAbortError(error) || !/HTTP 429/.test(error.message || "")) {
-      throw error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    data = await request();
-  }
+  // Rate limiting / 429 backoff is handled by the shared fetchS2 throttle.
+  const data = await fetchS2JSON<any>(
+    `${S2_BASE_URL}/paper/search?query=${encodeURIComponent(
+      query.trim().slice(0, 400),
+    )}&limit=1&fields=${encodeURIComponent(S2_PAPER_FIELDS)}`,
+    signal,
+  );
   const paper = data?.data?.[0];
   if (paper && !titleMatchesInput(paper.title || "", query)) {
     return null;
