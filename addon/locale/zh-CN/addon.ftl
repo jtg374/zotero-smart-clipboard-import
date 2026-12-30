@@ -305,3 +305,5 @@ import-dialog-step-doi-timeout = doi.org 查询超时：{ $message }。将继续
 
 import-dialog-parse-scheduled = 解析任务已启动，正在准备第 1 条。日志会显示正在查询的数据库和超时原因。
 import-dialog-parse-start-failed = 解析任务启动失败：{ $message }
+import-dialog-step-metadata-llm-verify = 正在使用大模型比对识别结果与输入原文…
+import-dialog-step-metadata-llm-verify-mismatch = 大模型比对发现不一致；正在基于原文重新解析。

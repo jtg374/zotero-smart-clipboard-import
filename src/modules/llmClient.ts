@@ -1,4 +1,5 @@
 import { getPref } from "../utils/prefs";
+import { parseVerificationVerdict } from "../utils/citationMatching";
 import {
   addAbortListener,
   createAbortError,
@@ -74,8 +75,11 @@ Return only the final JSON object in message.content. Do not put the answer in r
 
 const LLM_CONNECTION_TIMEOUT_MS = 45000;
 const LLM_PARSE_TIMEOUT_MS = 90000;
+const LLM_VERIFY_TIMEOUT_MS = 45000;
 
-function getLLMConfig(config?: Partial<LLMConnectionConfig>): LLMConnectionConfig {
+function getLLMConfig(
+  config?: Partial<LLMConnectionConfig>,
+): LLMConnectionConfig {
   return {
     endpoint: (config?.endpoint ?? getPref("llmEndpoint") ?? "").trim(),
     apiKey: (config?.apiKey ?? getPref("llmApiKey") ?? "").trim(),
@@ -161,7 +165,6 @@ export async function testLLMConnection(
 
   const { endpoint, apiKey, model } = llmConfig;
 
-
   onProgress?.("connection-request", { endpoint, model });
   const response = await fetchWithTimeout(
     (signal) =>
@@ -177,8 +180,7 @@ export async function testLLMConnection(
           messages: [
             {
               role: "user",
-              content:
-                'Connectivity test. Reply with exactly: {"ok":true}',
+              content: 'Connectivity test. Reply with exactly: {"ok":true}',
             },
           ],
           max_tokens: 256,
@@ -258,7 +260,6 @@ export async function parseCitation(
     );
   }
 
-
   onProgress?.("llm-request", { endpoint, model });
   const response = await fetchWithTimeout(
     (timedSignal) =>
@@ -334,4 +335,118 @@ export async function parseCitation(
     place: parsed.place || "",
     extra: parsed.extra || "",
   };
+}
+
+export type CitationVerifyVerdict = "match" | "mismatch";
+
+const VERIFY_SYSTEM_PROMPT = [
+  "You verify whether resolved bibliographic metadata describes the same work as a user's citation text.",
+  "Rules:",
+  "- Ignore small formatting differences, missing fields, and page/issue gaps.",
+  "- The same work as a preprint vs published version counts as a MATCH unless the citation clearly identifies the published version (for example a journal name with volume/pages, or a publisher article ID such as 'eLife 11, e79139').",
+  "- If the citation clearly identifies a published version and the metadata is only a preprint of the same work, answer match=false with reason 'preprint instead of published version'.",
+  "- If the metadata describes a different work, answer match=false.",
+  'Respond with ONLY JSON: {"match": true | false, "reason": "<short reason>"}',
+].join("\n");
+
+/**
+ * Asks the configured LLM whether a resolved metadata record describes the
+ * same work as the user's input. Returns null when the LLM is not configured,
+ * the call fails, or the answer cannot be parsed — callers keep their result
+ * in that case, so verification can only improve quality, never break imports.
+ */
+export async function verifyResolvedCitation(
+  inputText: string,
+  parsed: {
+    title?: string;
+    doi?: string;
+    publicationTitle?: string;
+    date?: string;
+    authors?: Array<{ firstName?: string; lastName?: string }>;
+  },
+  onProgress?: ImportProgressHandler,
+  signal?: AbortSignal,
+): Promise<CitationVerifyVerdict | null> {
+  const { endpoint, apiKey, model } = getLLMConfig();
+  if (!endpoint || !apiKey) {
+    return null;
+  }
+
+  const metadataSummary = [
+    `Title: ${parsed.title || "(none)"}`,
+    `DOI: ${parsed.doi || "(none)"}`,
+    `Journal: ${parsed.publicationTitle || "(none)"}`,
+    `Year: ${parsed.date || "(none)"}`,
+    `Authors: ${
+      (parsed.authors || [])
+        .slice(0, 3)
+        .map((author) =>
+          [author.firstName, author.lastName].filter(Boolean).join(" "),
+        )
+        .filter(Boolean)
+        .join("; ") || "(none)"
+    }`,
+  ].join("\n");
+
+  const userContent = [
+    "CITATION:",
+    inputText.slice(0, 800),
+    "",
+    "METADATA:",
+    metadataSummary,
+  ].join("\n");
+
+  onProgress?.("llm-verify-request", { model });
+
+  const response = await fetchWithTimeout(
+    (timedSignal) =>
+      fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal: timedSignal,
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: VERIFY_SYSTEM_PROMPT },
+            { role: "user", content: userContent },
+          ],
+          response_format: { type: "json_object" },
+          max_tokens: 300,
+          temperature: 0,
+        }),
+      }),
+    signal,
+    LLM_VERIFY_TIMEOUT_MS,
+    "LLM verify",
+  );
+
+  onProgress?.("llm-verify-response", {
+    status: response.status,
+    statusText: response.statusText,
+  });
+  if (!response.ok) {
+    return null;
+  }
+
+  const responseText = await response.text();
+  const data = JSON.parse(responseText) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const content = data.choices?.[0]?.message?.content;
+  if (!content) {
+    return null;
+  }
+
+  const verdict = parseVerificationVerdict(content);
+  if (!verdict) {
+    return null;
+  }
+  onProgress?.("llm-verify-verdict", {
+    match: verdict.verdict === "match",
+    reason: verdict.reason,
+  });
+  return verdict.verdict;
 }

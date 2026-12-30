@@ -305,3 +305,5 @@ import-dialog-step-doi-timeout = doi.org timed out: { $message }. Continuing wit
 
 import-dialog-parse-scheduled = Parse task started. Preparing item 1. The log will show which database is being queried and any timeout reason.
 import-dialog-parse-start-failed = Failed to start parsing task: { $message }
+import-dialog-step-metadata-llm-verify = Verifying resolved metadata against the input with the LLM…
+import-dialog-step-metadata-llm-verify-mismatch = LLM verification found a mismatch; re-parsing from the original text with the LLM.
