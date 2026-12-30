@@ -482,12 +482,26 @@ async function searchSemanticScholar(
   signal?: AbortSignal,
 ): Promise<ParsedCitation | null> {
   if (query.trim().length < 20) return null;
-  const data = await fetchJSON<any>(
-    `${S2_BASE_URL}/paper/search?query=${encodeURIComponent(
-      query.trim().slice(0, 400),
-    )}&limit=1&fields=${encodeURIComponent(S2_PAPER_FIELDS)}`,
-    signal,
-  );
+  const request = () =>
+    fetchJSON<any>(
+      `${S2_BASE_URL}/paper/search?query=${encodeURIComponent(
+        query.trim().slice(0, 400),
+      )}&limit=1&fields=${encodeURIComponent(S2_PAPER_FIELDS)}`,
+      signal,
+    );
+  let data: any;
+  try {
+    data = await request();
+  } catch (error: any) {
+    // The /paper/search endpoint is frequently congested; a single short
+    // backoff and retry recovers transient HTTP 429s (the backoff behavior
+    // Semantic Scholar asks keyed integrations to implement).
+    if (isAbortError(error) || !/HTTP 429/.test(error.message || "")) {
+      throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    data = await request();
+  }
   const paper = data?.data?.[0];
   if (paper && !titleMatchesInput(paper.title || "", query)) {
     return null;

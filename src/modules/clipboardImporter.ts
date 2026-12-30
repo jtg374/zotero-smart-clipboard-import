@@ -7,6 +7,7 @@ import {
   parseBibTeXEntry,
 } from "./itemCreator";
 import { resolveMetadataFromText } from "./metadataResolver";
+import { splitNumberedCitationParagraph } from "../utils/numberedSplit";
 import { createCompatibleAbortController, isAbortError } from "../utils/abort";
 import { getString } from "../utils/locale";
 import { isWindowAlive } from "../utils/window";
@@ -489,9 +490,9 @@ function readClipboardText(): string {
   try {
     // Fallback to XPCOM clipboard API for Zotero/Gecko builds where
     // Zotero.Utilities.Internal.getClipboard() does not expose plain text.
-     
+
     const Services = ztoolkit.getGlobal("Services") as any;
-     
+
     const Components = ztoolkit.getGlobal("Components") as any;
 
     if (!Components || !Services) {
@@ -3107,6 +3108,11 @@ function splitImportEntries(text: string): string[] {
     .filter(Boolean);
   if (blankLineChunks.length > 1) {
     return blankLineChunks;
+  }
+
+  const numberedParagraphEntries = splitNumberedCitationParagraph(trimmed);
+  if (numberedParagraphEntries && numberedParagraphEntries.length > 1) {
+    return numberedParagraphEntries;
   }
 
   if (shouldSplitCitationLines(lines)) {
