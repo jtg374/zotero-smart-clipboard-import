@@ -317,3 +317,5 @@ api-key-test-openalex-invalid = OpenAlex: invalid key (HTTP { $status }).
 api-key-test-openalex-ratelimited = OpenAlex: rate limited (HTTP 429), could not verify right now.
 api-key-test-openalex-http = OpenAlex: unexpected HTTP { $status }.
 api-key-test-openalex-network = OpenAlex: network error ({ $message }).
+import-dialog-step-metadata-llm-verify = Verifying resolved metadata against the input with the LLM…
+import-dialog-step-metadata-llm-verify-mismatch = LLM verification found a mismatch; re-parsing from the original text with the LLM.

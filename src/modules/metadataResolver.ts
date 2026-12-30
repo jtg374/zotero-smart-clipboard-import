@@ -1,5 +1,15 @@
 import { fetchParsedCitationFromDOI, ParsedCitation } from "./itemCreator";
-import { ImportProgressHandler, parseCitation } from "./llmClient";
+import {
+  ImportProgressHandler,
+  parseCitation,
+  verifyResolvedCitation,
+} from "./llmClient";
+import {
+  extractELifeDoi,
+  isSameWorkTitle,
+  parseVerificationVerdict,
+  titleMatchesInput,
+} from "../utils/citationMatching";
 import {
   addAbortListener,
   createAbortError,
@@ -59,7 +69,7 @@ const S2_PAPER_FIELDS = [
 
 export function extractMetadataIdentifiers(text: string): IdentifierSet {
   return {
-    doi: extractDOI(text) || undefined,
+    doi: extractDOI(text) || extractELifeDoi(text) || undefined,
     pmid: extractPMID(text) || undefined,
     arxiv: extractArxivId(text) || undefined,
   };
@@ -102,6 +112,27 @@ export async function resolveMetadataFromText(
   if (initialParsed) {
     candidates.push({ source: "bibtex", parsed: initialParsed });
   }
+
+  const runKeywordSearches = async () => {
+    await addCandidate(
+      candidates,
+      "crossref",
+      () => searchCrossref(text, signal),
+      onProgress,
+    );
+    await addCandidate(
+      candidates,
+      "semantic-scholar",
+      () => searchSemanticScholar(text, signal),
+      onProgress,
+    );
+    await addCandidate(
+      candidates,
+      "openalex",
+      () => searchOpenAlex(text, signal),
+      onProgress,
+    );
+  };
 
   if (identifiers.doi) {
     await addCandidate(
@@ -148,25 +179,15 @@ export async function resolveMetadataFromText(
     );
   }
 
-  if (!identifiers.doi && !identifiers.pmid && !identifiers.arxiv) {
-    await addCandidate(
-      candidates,
-      "crossref",
-      () => searchCrossref(text, signal),
-      onProgress,
-    );
-    await addCandidate(
-      candidates,
-      "semantic-scholar",
-      () => searchSemanticScholar(text, signal),
-      onProgress,
-    );
-    await addCandidate(
-      candidates,
-      "openalex",
-      () => searchOpenAlex(text, signal),
-      onProgress,
-    );
+  const hasIdentifier = Boolean(
+    identifiers.doi || identifiers.pmid || identifiers.arxiv,
+  );
+  if (!hasIdentifier) {
+    await runKeywordSearches();
+  } else if (!hasUsableMetadata(candidates)) {
+    // Exact identifier lookups found nothing (e.g. an injected article-ID DOI
+    // that no source indexes) — fall back to keyword search.
+    await runKeywordSearches();
   }
 
   if (options.useLLMFallback && !hasUsableMetadata(candidates)) {
@@ -209,11 +230,41 @@ export async function resolveMetadataFromText(
     return null;
   }
 
+  let parsed = mergeConsistentCandidates(
+    candidates.map((candidate) => candidate.parsed),
+  );
+
+  // Final LLM sanity check: verify the merged result against the input and
+  // fall back to an LLM re-parse when it describes a different work (or only
+  // a preprint of a clearly-published citation). Any verification failure is
+  // non-fatal — the merged result is kept as-is.
+  if (options.useLLMFallback && parsed.title && !isSignalAborted(signal)) {
+    onProgress?.("metadata-llm-verify");
+    try {
+      const verdict = await verifyResolvedCitation(
+        text,
+        parsed,
+        onProgress,
+        signal,
+      );
+      if (verdict === "mismatch") {
+        onProgress?.("metadata-llm-verify-mismatch");
+        const llmParsed = await parseCitation(text, onProgress, signal);
+        if (llmParsed?.title) {
+          parsed = llmParsed;
+        }
+      }
+    } catch (error: any) {
+      if (isAbortError(error)) {
+        throw error;
+      }
+      // Verification problems must never break the import.
+    }
+  }
+
   const sources = unique(candidates.map((candidate) => candidate.source));
   return {
-    parsed: mergeParsedCitations(
-      candidates.map((candidate) => candidate.parsed),
-    ),
+    parsed,
     source: sources.length > 1 ? "multi-source" : sources[0],
     sources,
     identifiers,
@@ -359,6 +410,15 @@ async function searchCrossref(
   )}&rows=1`;
   const data = await fetchJSON<any>(url, signal);
   const item = data?.message?.items?.[0];
+  if (
+    item &&
+    !titleMatchesInput(
+      Array.isArray(item.title) ? item.title[0] : item.title,
+      query,
+    )
+  ) {
+    return null;
+  }
   return item ? crossrefWorkToParsed(item) : null;
 }
 
@@ -429,6 +489,9 @@ async function searchSemanticScholar(
     signal,
   );
   const paper = data?.data?.[0];
+  if (paper && !titleMatchesInput(paper.title || "", query)) {
+    return null;
+  }
   return paper ? semanticScholarPaperToParsed(paper) : null;
 }
 
@@ -492,6 +555,12 @@ async function searchOpenAlex(
     signal,
   );
   const work = data?.results?.[0];
+  if (
+    work &&
+    !titleMatchesInput(work.display_name || work.title || "", query)
+  ) {
+    return null;
+  }
   return work ? openAlexWorkToParsed(work) : null;
 }
 
@@ -565,6 +634,30 @@ function mergeParsedCitations(citations: ParsedCitation[]): ParsedCitation {
     ),
   ).join("\n");
   return merged;
+}
+
+/**
+ * Merges candidates but never mixes fields from different works: only
+ * candidates whose titles plausibly describe the same work as the
+ * highest-priority candidate are merged in; the rest are dropped.
+ */
+function mergeConsistentCandidates(
+  citations: ParsedCitation[],
+): ParsedCitation {
+  if (citations.length === 0) {
+    return emptyParsedCitation();
+  }
+  if (citations.length === 1) {
+    return citations[0];
+  }
+  const anchor = citations[0];
+  const consistent = citations.filter(
+    (candidate) =>
+      !candidate.title ||
+      !anchor.title ||
+      isSameWorkTitle(candidate.title, anchor.title),
+  );
+  return mergeParsedCitations(consistent);
 }
 
 function emptyParsedCitation(): ParsedCitation {

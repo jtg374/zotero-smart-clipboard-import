@@ -317,3 +317,5 @@ api-key-test-openalex-invalid = OpenAlex：密钥无效（HTTP { $status }）。
 api-key-test-openalex-ratelimited = OpenAlex：触发限流（HTTP 429），暂时无法验证。
 api-key-test-openalex-http = OpenAlex：异常响应（HTTP { $status }）。
 api-key-test-openalex-network = OpenAlex：网络错误（{ $message }）。
+import-dialog-step-metadata-llm-verify = 正在使用大模型比对识别结果与输入原文…
+import-dialog-step-metadata-llm-verify-mismatch = 大模型比对发现不一致；正在基于原文重新解析。

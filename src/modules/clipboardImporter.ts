@@ -489,9 +489,9 @@ function readClipboardText(): string {
   try {
     // Fallback to XPCOM clipboard API for Zotero/Gecko builds where
     // Zotero.Utilities.Internal.getClipboard() does not expose plain text.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+     
     const Services = ztoolkit.getGlobal("Services") as any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+     
     const Components = ztoolkit.getGlobal("Components") as any;
 
     if (!Components || !Services) {
@@ -3199,7 +3199,7 @@ function shouldSplitCitationLines(lines: string[]): boolean {
     return false;
   }
 
-  if (lines.every((line) => /^\s*(\[\d+\]|\d+[\.)]|[•\-])\s+/.test(line))) {
+  if (lines.every((line) => /^\s*(\[\d+\]|\d+[.)]|[•-])\s+/.test(line))) {
     return true;
   }
 
@@ -3670,6 +3670,22 @@ function reportProgressStage(
       updateDialogStatus(
         dialog,
         formatMessage(getString("import-dialog-step-metadata-llm-fallback")),
+        progress(60),
+      );
+      break;
+    case "metadata-llm-verify":
+      updateDialogStatus(
+        dialog,
+        formatMessage(getString("import-dialog-step-metadata-llm-verify")),
+        progress(60),
+      );
+      break;
+    case "metadata-llm-verify-mismatch":
+      updateDialogStatus(
+        dialog,
+        formatMessage(
+          getString("import-dialog-step-metadata-llm-verify-mismatch"),
+        ),
         progress(60),
       );
       break;

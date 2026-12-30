@@ -175,6 +175,8 @@ export type FluentMessageId =
   | 'import-dialog-step-llm-request'
   | 'import-dialog-step-llm-response'
   | 'import-dialog-step-metadata-llm-fallback'
+  | 'import-dialog-step-metadata-llm-verify'
+  | 'import-dialog-step-metadata-llm-verify-mismatch'
   | 'import-dialog-step-metadata-source-error'
   | 'import-dialog-step-metadata-source-hit'
   | 'import-dialog-step-metadata-source-miss'
